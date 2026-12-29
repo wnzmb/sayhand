@@ -607,6 +607,8 @@ struct Flight {
     unsure: Option<Vec<((u32, u32), ModelEv)>>,
     /// What it has thought so far, if that can be heard.
     thoughts: String,
+    /// When the last of that arrived: of several answers under way, the one that thinks now is shown.
+    thought_at: Option<Instant>,
 }
 
 impl Drop for Flight {
@@ -682,7 +684,7 @@ struct Placed {
 impl Flight {
     fn new(why: &'static str, basis: Basis, known: Known, quick: bool, abort: Option<AbortHandle>) -> Self {
         let (now, think) = (Instant::now(), known.think);
-        Self { t0: now, why, basis, abort, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: now, heard_of: now, misread: false, first: None, ahead: None, ask: None, plain: false, unsure: None, thoughts: String::new() }
+        Self { t0: now, why, basis, abort, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: now, heard_of: now, misread: false, first: None, ahead: None, ask: None, plain: false, unsure: None, thoughts: String::new(), thought_at: None }
     }
 
     /// Only looks after the marks.
@@ -1198,6 +1200,20 @@ impl Agent {
         self.task.engaged && self.task.finished.is_none() && self.task.talked != SHUT && self.begun()
     }
 
+    /// What the model is thinking right now, for those who want to watch it: only with `[model] show_thinking`, and only the newest answer
+    /// that has not been carried out yet. The tail of it, since the beginning is long gone.
+    fn streaming_thought(&self) -> String {
+        if !self.cfg.model.show_thinking {
+            return String::new();
+        }
+        let newest = self.flights.values().filter(|f| !f.quick && !f.thoughts.is_empty() && !f.used).max_by_key(|f| f.thought_at);
+        let Some(f) = newest else { return String::new() };
+        let text = f.thoughts.trim();
+        let count = text.chars().count();
+        const MOST: usize = 220;
+        if count <= MOST { text.to_string() } else { format!("…{}", text.chars().skip(count - MOST).collect::<String>()) }
+    }
+
     /// The same and more for the ball of the interface.
     fn face(&self) -> ui::Face {
         // a session without Live is none that listens
@@ -1213,6 +1229,7 @@ impl Agent {
             typed_only: matches!(self.hearing, Hearing::Held(None)),
             paused: self.paused.is_some(),
             question: self.confirm.as_ref().map(|c| c.what.clone()),
+            thinking: self.streaming_thought(),
             lost: self.reopen.is_some(),
             named: self.name.is_some(),
             place: self.view.displays().get(self.display).map(|d| ([d.x, d.y, d.w as i32, d.h as i32], d.scale as f32 / 100.0)),
@@ -1387,7 +1404,13 @@ impl Agent {
         let (run, today, _) = self.ledger.spent();
         // a cheap model moves nothing in the first two places
         let digits = if run < 0.1 { 4 } else { 2 };
-        ui::live(format!("{}  ${run:.digits$} / 今日 ${today:.2}  {state}", self.cfg.provider.label()));
+        let mut line = format!("{}  ${run:.digits$} / 今日 ${today:.2}  {state}", self.cfg.provider.label());
+        let thought = self.streaming_thought();
+        if !thought.is_empty() {
+            line.push_str("  💭 ");
+            line.push_str(&ui::tail(&thought.split_whitespace().collect::<Vec<_>>().join(" "), 60));
+        }
+        ui::live(line);
         if let Some(c) = self.monitor.caption(now) {
             say!("{c}");
         }
@@ -2461,7 +2484,10 @@ impl Agent {
             }
             ModelEv::Coming => f.alive = Instant::now(),
             ModelEv::Alive => {}
-            ModelEv::Thought(t) => f.thoughts += &t,
+            ModelEv::Thought(t) => {
+                f.thoughts += &t;
+                f.thought_at = Some(Instant::now());
+            }
             ModelEv::Misread { name, written, call } => {
                 f.got = true;
                 let fields: Vec<_> = fields(&written).closed.into_iter().map(|f| f.0).collect();

@@ -203,7 +203,12 @@ impl State {
         if let Some(b) = f.bar.as_ref().filter(|b| b.stop || !f.live) {
             let pose = if f.hears { Pose::Hear } else if f.paused { Pose::Off } else if b.moves { Pose::Think } else { Pose::Rest };
             let look = Look::words(short(&b.text), if b.stop || f.mic { Right::Stop } else { Right::Nothing }, pose);
-            return Look { note: if f.paused && f.named { t("刚才被你打断了，先别动键盘鼠标。", "You interrupted this. Leave the mouse and keyboard for a moment.").into() } else { String::new() }, ..look };
+            let note = if f.paused && f.named {
+                t("刚才被你打断了，先别动键盘鼠标。", "You interrupted this. Leave the mouse and keyboard for a moment.").into()
+            } else {
+                f.thinking.clone()
+            };
+            return Look { note, ..look };
         }
         if self.done.is_some_and(|d| now.saturating_duration_since(d) < DONE_STAYS) {
             return Look::words(if self.last.is_empty() { t("已完成", "Done") } else { &self.last }, Right::Check, Pose::Rest);
@@ -1508,8 +1513,10 @@ mod tests {
         assert_eq!(look(Face::default()), Look::ball(Pose::Off), "and it is grey while that is paused");
         let l = look(Face { bar: bar("执行中", true, true), ..live.clone() });
         assert_eq!((l.text.as_str(), &l.right, l.pose), ("执行中", &Right::Stop, Pose::Think));
-        let l = look(Face { bar: bar("比较显卡价格", true, false), paused: true, named: true, ..live.clone() });
-        assert!(l.text == "比较显卡价格" && l.pose == Pose::Off && !l.note.is_empty(), "interrupted, the task stays");
+        let l = look(Face { bar: bar("执行中", true, true), thinking: "先看看屏幕上有什么".into(), ..live.clone() });
+        assert_eq!(l.note, "先看看屏幕上有什么", "what it thinks stands under the task");
+        let l = look(Face { bar: bar("比较显卡价格", true, false), paused: true, named: true, thinking: "想".into(), ..live.clone() });
+        assert!(l.text == "比较显卡价格" && l.pose == Pose::Off && l.note.starts_with("刚才") && l.note != "想", "interrupted, the task stays");
         assert_eq!(look(Face { bar: bar("正在转写", false, true), up: true, open: true, ..Default::default() }).text, "识别中");
         let l = look(Face { question: Some("发送给王明？".into()), bar: bar("执行中", true, false), ..live.clone() });
         assert_eq!((l.text.as_str(), l.right), ("发送给王明？", Right::Answer));

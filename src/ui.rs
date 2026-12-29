@@ -70,6 +70,8 @@ pub struct Face {
     pub paused: bool,
     /// What the user has to confirm.
     pub question: Option<String>,
+    /// What the model is thinking right now, streamed as it is written; empty unless `[model] show_thinking` is on.
+    pub thinking: String,
     /// The connection is gone, and it waits before it tries again.
     pub lost: bool,
     /// The task has a name, which stands in the bar.

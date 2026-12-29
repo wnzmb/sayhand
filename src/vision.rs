@@ -188,6 +188,15 @@ pub fn sse_json(line: &[u8]) -> Option<Value> {
     serde_json::from_slice(line.strip_prefix(b"data:")?).ok()
 }
 
+/// A piece of the model's thinking, whichever of the two protocols it speaks. A summary is what a model that keeps its thoughts to
+/// itself shows of them.
+fn thought_of(e: &Value) -> Option<&str> {
+    match e["type"].as_str()? {
+        "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => e["delta"].as_str(),
+        _ => None,
+    }
+}
+
 /// Where the pieces of an answer come from.
 enum Pieces {
     Http { buf: Vec<u8>, stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>> },
@@ -454,7 +463,12 @@ impl Vision {
         let remembers = m.api == Api::OpenAi;
         // a quick question has to be quick
         let effort = if !remembers && (a.frame.is_none() || a.plain) { "none" } else if a.think && (a.link.is_none() || !remembers) { &m.think } else { &m.effort };
-        let mut b = json!({"model": m.model, "stream": true, "reasoning": {"effort": effort}, "tool_choice": "required"});
+        let mut reasoning = json!({"effort": effort});
+        // OpenAI keeps its thoughts to itself unless a summary is asked for; DeepSeek writes them out as they are
+        if m.show_thinking && m.api == Api::OpenAi {
+            reasoning["summary"] = json!("auto");
+        }
+        let mut b = json!({"model": m.model, "stream": true, "reasoning": reasoning, "tool_choice": "required"});
         let mut set = |k: &str, v: Value| drop(b.as_object_mut().expect("object").insert(k.into(), v));
         if remembers {
             set("store", json!(false));
@@ -759,9 +773,11 @@ impl Vision {
                     bail!("{}", e.to_string().chars().take(300).collect::<String>())
                 }
                 _ => {
+                    let thought = thought_of(&e);
                     if self.lenient() {
-                        let thought = e["delta"].as_str().filter(|_| e["type"] == "response.reasoning_text.delta");
                         on(*size, thought.map_or(ModelEv::Alive, |t| ModelEv::Thought(t.into())));
+                    } else if let Some(t) = thought {
+                        on(*size, ModelEv::Thought(t.into()));
                     }
                     let mut came = vec![];
                     let read = reader.feed(&e, &mut |e| came.push(e));
@@ -1088,6 +1104,20 @@ mod tests {
         };
         assert_eq!((effort(Api::DeepSeek, false), effort(Api::DeepSeek, true)), (json!("low"), json!("none")));
         assert_eq!((effort(Api::OpenAi, false), effort(Api::OpenAi, true)), (json!("low"), json!("low")), "there the setting of the conversation stays");
+    }
+
+    #[test]
+    fn thinking_is_streamed_and_can_be_watched() {
+        let pieces = |e: Value| thought_of(&e).map(String::from);
+        assert_eq!((pieces(json!({"type": "response.reasoning_text.delta", "delta": "想"})), pieces(json!({"type": "response.reasoning_summary_text.delta", "delta": "想"}))), (Some("想".into()), Some("想".into())));
+        assert_eq!(pieces(json!({"type": "response.output_text.delta", "delta": "说"})), None);
+        let vision = |api, show| Vision { http: client().unwrap(), auth: Auth::Key(crate::key::Key::fake("test")), provider: Provider { api, effort: "low".into(), show_thinking: show, ..Provider::default() }, quality: 85, prompts: Arc::default(), case: Case::default(), line: None };
+        let ask = Ask { frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))), size: (64, 36), ..Ask::quick("点一下".into(), (false, false)) };
+        let body = |api, show| vision(api, show).body(&ask, &Pictures { now: Some("data:".into()), ..Pictures::default() });
+        // OpenAI has to be asked for a summary of its thoughts; DeepSeek writes them out by itself
+        assert_eq!(body(Api::OpenAi, true)["reasoning"]["summary"], json!("auto"));
+        assert!(body(Api::OpenAi, false)["reasoning"]["summary"].is_null());
+        assert!(body(Api::DeepSeek, true)["reasoning"]["summary"].is_null());
     }
 
     /// Ask on the plan. `f` plays the server; returns what came out, what was sent, and what it was worth.

@@ -148,7 +148,7 @@ impl Transcriber {
 
     /// Who does it.
     pub fn name(&self) -> String {
-        format!("{} {}", self.to.api.name(), self.to.model)
+        format!("{} {}", self.to.name, self.to.model)
     }
 
     /// Whoever writes down what is said while it is being said; None: there is only this one, who needs the pauses.
@@ -290,7 +290,7 @@ pub mod tests {
     }
 
     pub fn to(api: Api, url: &str) -> Transcribe {
-        Transcribe { api, model: "m1".into(), url: url.into(), key_env: String::new(), languages: vec!["zh".into(), "en".into()], keywords: vec!["记事本".into()], usd_per_hour: 3.6, streaming_model: String::new(), streaming_delay: "low".into(), streaming_usd_per_hour: 3.6 }
+        Transcribe { name: api.name().into(), api, model: "m1".into(), url: url.into(), key_env: String::new(), languages: vec!["zh".into(), "en".into()], keywords: vec!["记事本".into()], usd_per_hour: 3.6, streaming_model: String::new(), streaming_delay: "low".into(), streaming_usd_per_hour: 3.6 }
     }
 
     struct Desk {

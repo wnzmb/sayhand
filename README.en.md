@@ -73,6 +73,8 @@ Most of the time there is only the ball at the top of the screen. (These picture
 
 The settings window has only what is needed most. Everything else is in `settings.toml`, and the [settings guide](defaults/SETTINGS.md) explains each entry. If you would rather not edit it yourself, press "Let your AI change it" in the settings window, give the copied text to an AI that can edit files on your PC, and say what you want.
 
+Speech input can be a different service from the model that decides and acts: pick another account under Speech recognition in the settings window, or set it in `[voice]`. To watch the model think as it writes, set `[model] show_thinking = true` (and the provider's `effort` to something other than `none`).
+
 ## How it works, in short
 
 The program only takes screenshots and only sends mouse and keyboard input. One event loop in [agent.rs](src/agent.rs) decides when to ask, act and stop. For the details, read the code; most source files begin with a short explanation.

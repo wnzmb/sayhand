@@ -60,6 +60,13 @@ Preferences and history are kept on this PC only, in `%USERPROFILE%\.sayhand`.
 - `film` (true): the model may look at what appeared and vanished a moment ago. Kept in memory only, up to 96 MB.
 - `max_parallel` (GPT 1, DeepSeek 3): how many requests may run at once while the user is speaking.
 - `hedge_ms` (2500): when a request shows no activity for so many milliseconds, send another one and take the quicker answer.
+- `show_thinking` (false): stream the model's reasoning to the ball's bar at the top of the screen and to the terminal status line while it thinks. Set the provider's `effort` to something other than `none` so that it thinks at all.
+
+### [voice]
+
+Speech input can be a different service from the model that decides and acts.
+
+- `provider` (`""`): who writes speech into text. `""` follows `transcribe` of the `[provider.<name>]` in use; `openai`, `deepseek`, or a custom name declared with `api` in `[transcribe.<name>]` (see below). It can also be changed under Speech recognition in the settings window.
 
 ### [provider.openai] and [provider.deepseek]
 
@@ -72,7 +79,7 @@ Preferences and history are kept on this PC only, in `%USERPROFILE%\.sayhand`.
 - `keep_tokens` (32000, 48000): drop old screenshots when the conversation gets longer than this. DeepSeek is sent the whole conversation every time, so more makes every step slower, and less makes it forget what it has read.
 - `url`, `key_env`: the address of the service, and the name of the key. `key_env` is a name, not the key itself.
 - `live` (`""`): how to talk. `""`: hold a key. `"gpt-live-1.2"`: just talk, a speech model of OpenAI listens all the time, USD 0.05 per minute, needs an OpenAI key. `"deepseek"`: just talk, for DeepSeek only, nothing is sent while nobody speaks.
-- `transcribe` (`"openai"`, `"deepseek"`): who writes down what is said. Not used with `live = "gpt-live-1.2"`.
+- `transcribe` (`"openai"`, `"deepseek"`): who writes down what is said. Not used with `live = "gpt-live-1.2"`. When `[voice] provider` is set, that one wins.
 
 DeepSeek only:
 
@@ -113,6 +120,8 @@ When it starts to act. "Just talk" means: only when `live` is not empty.
 - `languages` (`["zh", "en"]`): the languages that are spoken. `[]`: detect.
 - `keywords` (`[]`): names to spell correctly, such as `["DaVinci Resolve"]`.
 - `usd_per_hour`: only to estimate the cost.
+
+A transcription service of your own can be declared too, for example `[transcribe.whisper]`: set `api = "openai"` or `"deepseek"` for the protocol, and optionally `model`, `url`, `key_env`, `streaming_model`, `streaming_delay`, `languages`, `keywords`. Without `url` or `key_env` it uses the provider of that protocol. `streaming_model` defaults to `""` for a custom name (whole recordings at every pause); set it to write while the user speaks. Then put that name into `[voice] provider`.
 
 ### [mouse]
 

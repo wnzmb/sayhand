@@ -16,6 +16,10 @@ session = true                     # keep one conversation going; false: every r
 film = true                        # the model may ask what came and went on the screen, after a step or during the last 20 s; kept in memory only, up to 96 MB
 # max_parallel = 3                 # openai: 1. Concurrent requests while the user is speaking
 hedge_ms = 2500                    # send a second request when one shows no activity for this long
+show_thinking = false              # stream the model's reasoning to the bar and terminal while it thinks; set the provider's `effort` to low or higher to make it think
+
+[voice]                            # speech input, independent of the model above that decides and acts
+provider = ""                      # "": follow the transcribe setting of [provider.*] | openai | deepseek | the name of a [transcribe.<name>] section that declares `api`
 
 [provider.openai]
 auth = "api_key"                   # api_key | chatgpt: use a ChatGPT plan, after `sayhand login`

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Compile tests
+        run: cargo test --no-run --locked
+
+      - name: Run targeted tests
+        shell: pwsh
+        run: |
+          $env:RUST_TEST_THREADS = "4"
+          cargo test config::tests --locked
+          cargo test accounts::tests --locked
+          cargo test thinking_is_streamed_and_can_be_watched --locked
+          cargo test each_state_has_its_look --locked

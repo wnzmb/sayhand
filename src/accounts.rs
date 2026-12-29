@@ -130,9 +130,10 @@ fn use_it(who: Who) -> Lines {
     l
 }
 
-/// Who writes down what is said to a ChatGPT plan. Only OpenAI has something that listens all the time without a model of DeepSeek beside it.
+/// Who writes down what is said, whichever model decides and acts. Only OpenAI has something that listens all the time without a model of
+/// DeepSeek beside it, so with the others the microphone goes back to the push of a key.
 fn hear_with(who: Who) -> Lines {
-    let mut l = vec![("provider.openai".into(), "transcribe", text(who.api().name()))];
+    let mut l = vec![("voice".into(), "provider", text(who.api().name()))];
     if who != Who::Api {
         l.push(("provider.openai".into(), "live", text("")));
     }
@@ -162,6 +163,7 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
     Some(match (id, value) {
         ("use", "gpt") => line("model", "provider", OPENAI),
         ("use", "deepseek") => line("model", "provider", DEEPSEEK),
+        ("voice", "auto") => line("voice", "provider", ""),
         ("voice", _) => hear_with(Who::named(value).filter(|w| *w != Who::Plan)?),
         // only OpenAI has two speeds
         ("speed", "fast" | "normal") => line(&format!("provider.{}", gpt(cfg)), "tier", if value == "fast" { FAST } else { STANDARD }),
@@ -232,11 +234,40 @@ impl Accounts {
             rows.push(gives("speed", "speed", if [FAST, "priority"].contains(&cfg.provider.tier.as_str()) { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]));
         }
         rows.push(gives("pointer", "pointer", if cfg.mouse.speed == Speed::Slow { "slow" } else { "fast" }, [["slow", "slow"], ["fast", "fast"]]));
+        // who writes down speech: a service of its own, or else whoever the model names
+        let voice_provider = if cfg.voice.provider.trim().is_empty() { now.transcribe.trim().to_string() } else { cfg.voice.provider.trim().to_string() };
+        let voice_api = Api::named(&voice_provider).or_else(|| {
+            cfg.transcribe.iter().find(|(n, _)| n.trim().eq_ignore_ascii_case(&voice_provider)).and_then(|(_, l)| Api::named(l.api.trim()))
+        });
+        let voice_ready = match Api::named(&voice_provider) {
+            Some(Api::DeepSeek) => has.deepseek,
+            Some(Api::OpenAi) => has.api,
+            None => cfg.transcriber().is_ok_and(|t| cfg.key(&t.key_env).is_ok()),
+        };
+        let voice_who = if voice_ready {
+            match voice_api {
+                Some(Api::DeepSeek) => Some(Who::DeepSeek),
+                Some(Api::OpenAi) => Some(Who::Api),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let voice_label = match Api::named(&voice_provider) {
+            Some(Api::DeepSeek) => "DeepSeek".to_string(),
+            Some(Api::OpenAi) => "OpenAI API".to_string(),
+            None => voice_provider.clone(),
+        };
+        let voice_note = if voice_ready { voice_label } else { format!("{voice_label} · {}", t("未连接", "Not connected")) };
         json!({
             "use": if cfg.provider.api == Api::DeepSeek { "deepseek" } else { "gpt" },
             "gpt": account.name(),
             "registered": chatgpt::registered(),
-            "voice": voice(&openai, has).map_or("", Who::name),
+            "voice": voice_who.map_or("", Who::name),
+            "voice_auto": cfg.voice.provider.trim().is_empty(),
+            "voice_provider": voice_provider,
+            "voice_ready": voice_ready,
+            "voice_note": voice_note,
             "acc": {"deepseek": has.deepseek, "plan": has.plan, "api": has.api},
             "lang": cfg.lang().name(),
             "rows": rows,
@@ -408,7 +439,9 @@ mod tests {
         assert_eq!([press(&[]), press(&[("speed", "normal")]), press(&[("speed", "fast")])].map(|c| c.provider.tier), [FAST, STANDARD, FAST]);
         assert_eq!(needs(&after(use_it(Who::Plan)).provider), Who::Plan);
         let c = press(&[("voice", "deepseek")]);
-        assert_eq!((c.provider.live.as_str(), c.provider.transcribe.as_str()), ("", "deepseek"));
+        assert_eq!((c.provider.live.as_str(), c.voice.provider.as_str()), ("", "deepseek"));
+        assert_eq!(c.transcriber().unwrap().api, Api::DeepSeek);
+        assert!(press(&[("voice", "auto")]).voice.provider.is_empty());
         // how the user talks is the same with every model
         for who in [OPENAI, DEEPSEEK] {
             let live = |c: Config| c.named(who).unwrap().live;
@@ -416,7 +449,8 @@ mod tests {
             assert!(live(after([chosen("mode", "open", &new).unwrap(), chosen("mode", "key", &new).unwrap()].concat())).is_empty());
         }
         let c = press(&[("mode", "open"), ("voice", "api")]);
-        assert_eq!((c.provider.live.as_str(), c.provider.transcribe.as_str()), (GPT_LIVE, OPENAI));
+        assert_eq!((c.provider.live.as_str(), c.voice.provider.as_str()), (GPT_LIVE, OPENAI));
+        assert_eq!(c.transcriber().unwrap().api, Api::OpenAi);
         for (id, value) in [("voice", "plan"), ("speed", "\"\nkey = 1"), ("log.dir", "x"), ("lang", "fr"), ("key", "a"), ("key", "ctrl"), ("mode", "")] {
             assert!(chosen(id, value, &new).is_none(), "{id} {value}");
         }
@@ -431,6 +465,8 @@ mod tests {
         let rows = |s: &Value| s["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let s = a.state(&mics);
         assert_eq!((rows(&s), &s["talk"]["mode"], &s["talk"]["name"]), (vec!["use".into(), "speed".into(), "pointer".into()], &json!("key"), &json!("F8")));
+        assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(true), &json!("openai")));
+        assert!(s["voice_note"].as_str().unwrap().starts_with("OpenAI API"));
         a.set("mic", "realtek").unwrap();
         a.set("use", "deepseek").unwrap();
         a.set("mode", "open").unwrap();
@@ -442,6 +478,14 @@ mod tests {
         a.reset().unwrap();
         let s = a.state(&mics);
         assert_eq!((&s["use"], &s["lang"], &s["talk"]["mode"], &s["talk"]["mic"], &s["rows"][1]["value"]), (&json!("deepseek"), &json!("en"), &json!("key"), &json!(""), &json!("fast")));
+        assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(true), &json!("deepseek")));
+        // a voice of its own, apart from the model that acts
+        a.set("voice", "openai").unwrap();
+        let s = a.state(&mics);
+        assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(false), &json!("openai")));
+        assert!(s["voice_note"].as_str().unwrap().starts_with("OpenAI API"));
+        a.set("voice", "auto").unwrap();
+        assert_eq!(a.state(&mics)["voice_provider"], &json!("deepseek"));
         assert!(a.set("nothing", "x").is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }

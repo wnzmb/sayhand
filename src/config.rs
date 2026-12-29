@@ -98,7 +98,9 @@ section!(Memory { keep_days: u32 = 7 });
 section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String = "ctrl+alt+shift+enter".into(), talk: String = "f8".into() });
 section!(Audio { microphone: String = String::new() });
 section!(Mouse { size: u32 = 20, rest_s: f64 = 4.0, speed: Speed = Speed::Fast, still_ms: u64 = 50, patience_ms: u64 = 2000, stroke_ms: u64 = 60 });
-section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500 });
+section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500, show_thinking: bool = false });
+/// Who writes speech into text. Empty: whoever the model that acts names in its `transcribe`.
+section!(Voice { provider: String = String::new() });
 
 // USD per 1M tokens of a model the program does not know; all 0: its own table counts.
 section!(Price { input: f64 = 0.0, cached: f64 = 0.0, written: f64 = 0.0, output: f64 = 0.0 });
@@ -199,6 +201,8 @@ pub struct Provider {
     pub live: String,
     /// Who writes down what is said, unless `live` is a model that listens by itself.
     pub transcribe: String,
+    /// Ask for reasoning summaries and stream the model's thinking to the status display.
+    pub show_thinking: bool,
     pub price: Price,
     /// The strict address has turned us down, and the usual one has not.
     pub loose: Arc<AtomicBool>,
@@ -216,11 +220,11 @@ impl Provider {
         match api {
             Api::OpenAi => Self {
                 name: s(OPENAI), api, auth: AuthMode::ApiKey, model: s("gpt-6.1-terra"), effort: s("none"), think: s("medium"), tier: s("fast"), small_height: 600, halves: false, show_press: false, second_look: false, ahead: false, twice: false, plain_after_ms: 0, keep_tokens: 32_000,
-                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(),
+                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), show_thinking: false, price: Price::default(), loose: Arc::default(),
             },
             Api::DeepSeek => Self {
                 name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("none"), think: s("high"), tier: String::new(), small_height: 0, halves: false, show_press: true, second_look: true, ahead: true, twice: true, plain_after_ms: 4000, keep_tokens: 48_000,
-                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(), loose: Arc::default(),
+                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), show_thinking: false, price: Price::default(), loose: Arc::default(),
             },
         }
     }
@@ -267,11 +271,13 @@ pub struct Live {
     pub apps: std::sync::Arc<Vec<String>>,
 }
 
-lines!(TranscribeLines { model: String, streaming_model: String, streaming_delay: String, url: String, key_env: String, languages: Vec<String>, keywords: Vec<String>, usd_per_hour: f64, streaming_usd_per_hour: f64 });
+lines!(TranscribeLines { api: String, model: String, streaming_model: String, streaming_delay: String, url: String, key_env: String, languages: Vec<String>, keywords: Vec<String>, usd_per_hour: f64, streaming_usd_per_hour: f64 });
 
 /// Turns speech into text.
 #[derive(Clone, Debug)]
 pub struct Transcribe {
+    /// The name it is known by: `openai`, `deepseek`, or a custom name from `[transcribe.<name>]`.
+    pub name: String,
     pub api: Api,
     pub model: String,
     pub url: String,
@@ -317,6 +323,8 @@ pub struct Config {
     /// The one that is used.
     #[serde(skip)]
     pub provider: Provider,
+    /// Speech input can be another service than the model that decides and acts.
+    pub voice: Voice,
     pub live: LiveLines,
     transcribe: BTreeMap<String, TranscribeLines>,
     pub budget: Budget,
@@ -430,6 +438,7 @@ impl Config {
             key_env: l.key_env.unwrap_or(base.key_env),
             live: l.live.unwrap_or(base.live).trim().into(),
             transcribe: l.transcribe.unwrap_or(base.transcribe),
+            show_thinking: self.model.show_thinking,
             price: l.price.unwrap_or(base.price),
             loose: base.loose,
         })
@@ -462,15 +471,36 @@ impl Config {
         })
     }
 
+    /// Who writes down what is said: `[voice] provider` names one of its own, otherwise it is the one the model names.
+    pub fn voice_name(&self) -> String {
+        let own = self.voice.provider.trim();
+        if own.is_empty() { self.provider.transcribe.trim().into() } else { own.into() }
+    }
+
     /// Who writes down what is said while the key is held. The address and the key are those of the provider from the same maker, unless others
-    /// are written down.
+    /// are written down. A custom name needs `api` in its `[transcribe.<name>]` section.
     pub fn transcriber(&self) -> Result<Transcribe, String> {
-        let name = self.provider.transcribe.trim();
-        let api = Api::named(name).ok_or_else(|| format!("[provider.{}] transcribe = \"{name}\" 不支持，可用：{OPENAI}、{DEEPSEEK}", self.provider.name))?;
-        let l = self.transcribe.iter().find(|(n, _)| n.trim().eq_ignore_ascii_case(name)).map(|(_, l)| l.clone()).unwrap_or_default();
+        let name = self.voice_name();
+        let l = self.transcribe.iter().find(|(n, _)| n.trim().eq_ignore_ascii_case(&name)).map(|(_, l)| l.clone()).unwrap_or_default();
+        let own = Api::named(&name).is_none();
+        let api = match Api::named(&name) {
+            Some(api) => api,
+            None => {
+                let proto = l.api.trim();
+                Api::named(proto).ok_or_else(|| {
+                    let from = if self.voice.provider.trim().is_empty() { format!("[provider.{}] transcribe", self.provider.name) } else { "[voice] provider".into() };
+                    if proto.is_empty() {
+                        format!("{from} = \"{name}\" 不支持，可用：{OPENAI}、{DEEPSEEK}，或在 [transcribe.{name}] 里写明 api")
+                    } else {
+                        format!("[transcribe.{name}] api = \"{proto}\" 不支持，可用：{OPENAI}、{DEEPSEEK}")
+                    }
+                })?
+            }
+        };
         let home = if self.provider.api == api { self.provider.clone() } else { self.named(api.name())? };
-        let (model, usd, streaming) = if api == Api::OpenAi { ("gpt-transcribe", 0.27, "gpt-live-transcribe") } else { ("asr", 0.058, "") };
+        let (model, usd, streaming) = if api == Api::OpenAi { ("gpt-transcribe", 0.27, if own { "" } else { "gpt-live-transcribe" }) } else { ("asr", 0.058, "") };
         Ok(Transcribe {
+            name: if own { name } else { api.name().into() },
             api,
             model: l.model.unwrap_or(model.into()),
             url: l.url.unwrap_or(home.url),
@@ -491,8 +521,27 @@ impl Config {
         if self.hears_all() && b.api != Api::DeepSeek {
             return Err(format!("{section} live = \"{DEEPSEEK}\" 需要 DeepSeek 的模型；OpenAI 可用 \"gpt-live-1.2\"，或设为 \"\" 按住说话"));
         }
-        if let Some(n) = self.transcribe.keys().find(|n| Api::named(n).is_none()) {
-            return Err(format!("[transcribe.{n}] 不支持，可用：{OPENAI}、{DEEPSEEK}"));
+        for (n, t) in &self.transcribe {
+            if Api::named(n).is_none() {
+                let proto = t.api.trim();
+                if Api::named(proto).is_none() {
+                    return Err(if proto.is_empty() {
+                        format!("[transcribe.{n}] 需要 api = \"{OPENAI}\" 或 \"{DEEPSEEK}\"")
+                    } else {
+                        format!("[transcribe.{n}] api = \"{proto}\" 不支持，可用：{OPENAI}、{DEEPSEEK}")
+                    });
+                }
+            }
+            if let Some(url) = &t.url
+                && !(url.starts_with("https://") || url.starts_with("http://"))
+            {
+                return Err(format!("[transcribe.{n}] url 应以 https:// 或 http:// 开头，当前为 \"{url}\""));
+            }
+            if let Some(key) = &t.key_env
+                && (key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || key.starts_with("sk"))
+            {
+                return Err(format!("[transcribe.{n}] key_env 应为环境变量名，不能是 key 本身"));
+            }
         }
         for (place, url) in [(section.as_str(), &b.url), ("[live]", live.as_ref().map_or(&b.url, |l| &l.url)), ("[transcribe]", &transcriber.url)] {
             if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -796,6 +845,36 @@ mod tests {
         let c = read("[provider.openai]\nlive = \"gpt-live-1.2\"\nurl = \"https://proxy/v1\"").unwrap();
         assert_eq!((c.duplex().unwrap().url.as_str(), c.transcriber().unwrap().url.as_str()), ("https://proxy/v1", "https://proxy/v1"));
         assert!(read("[provider.openai]\nlive = \"\"").unwrap().duplex().is_none());
+    }
+
+    #[test]
+    fn voice_is_written_down_apart_from_the_hands() {
+        // the old way still works: the model names who writes down speech
+        let c = read("[model]\nprovider = \"deepseek\"\n[provider.deepseek]\ntranscribe = \"openai\"").unwrap();
+        assert_eq!((c.transcriber().unwrap().api, c.transcriber().unwrap().name.as_str()), (Api::OpenAi, "openai"));
+        // a voice of its own, with its own address and key, whatever the model uses
+        let c = read("[model]\nprovider = \"deepseek\"\n[provider.deepseek]\ntranscribe = \"deepseek\"\n[voice]\nprovider = \"openai\"\n[transcribe.openai]\nmodel = \"gpt-4o-transcribe\"\nurl = \"https://speech.example/v1\"\nkey_env = \"SPEECH_KEY\"").unwrap();
+        let t = c.transcriber().unwrap();
+        assert_eq!((t.api, t.name.as_str(), t.model.as_str(), t.url.as_str(), t.key_env.as_str()), (Api::OpenAi, "openai", "gpt-4o-transcribe", "https://speech.example/v1", "SPEECH_KEY"));
+        assert_eq!((c.provider.api, c.provider.model.as_str()), (Api::DeepSeek, "deepseek-flash"), "the hands stay as they were");
+        // a transcription service of one's own
+        let c = read("[model]\nprovider = \"deepseek\"\n[voice]\nprovider = \"local\"\n[transcribe.local]\napi = \"openai\"\nmodel = \"whisper-1\"\nurl = \"http://127.0.0.1:8000/v1\"\nkey_env = \"LOCAL_ASR_KEY\"\nlanguages = [\"zh\"]").unwrap();
+        let t = c.transcriber().unwrap();
+        assert_eq!((t.api, t.name.as_str(), t.model.as_str(), t.streaming_model.as_str()), (Api::OpenAi, "local", "whisper-1", ""));
+        assert_eq!(t.languages, vec!["zh".to_string()]);
+        // and back to whatever the model names
+        let auto = read("[model]\nprovider = \"deepseek\"\n[provider.deepseek]\ntranscribe = \"deepseek\"\n[voice]\nprovider = \"\"").unwrap();
+        assert_eq!(auto.transcriber().unwrap().name, "deepseek");
+        // what cannot be known
+        let unknown = read("[model]\nprovider = \"deepseek\"\n[voice]\nprovider = \"other\"").unwrap_err();
+        assert!(unknown.contains("other"), "{unknown}");
+        let no_api = read("[transcribe.other]\nmodel = \"a\"").unwrap_err();
+        assert!(no_api.contains("other"), "{no_api}");
+        let wrong_api = read("[transcribe.other]\napi = \"banana\"").unwrap_err();
+        assert!(wrong_api.contains("banana"), "{wrong_api}");
+        // watching it think is off unless asked for
+        assert!(!read("").unwrap().model.show_thinking);
+        assert!(read("[model]\nshow_thinking = true").unwrap().named(OPENAI).unwrap().show_thinking);
     }
 
     #[test]
