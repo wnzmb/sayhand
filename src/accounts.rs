@@ -483,7 +483,7 @@ mod tests {
         assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(false), &json!("openai")));
         assert!(s["voice_note"].as_str().unwrap().starts_with("OpenAI API"));
         a.set("voice", "auto").unwrap();
-        assert_eq!(a.state(&mics)["voice_provider"], &json!("deepseek"));
+        assert_eq!(a.state(&mics)["voice_provider"], json!("deepseek"));
         assert!(a.set("nothing", "x").is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
