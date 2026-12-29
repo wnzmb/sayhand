@@ -96,6 +96,8 @@ DeepSeek only:
 
 Choose any name and write `[provider.<name>]` with `api = "openai"` or `"deepseek"` for the protocol. What you leave out is taken from that protocol's defaults. `price = { input = , cached = , written = , output = }` is in USD per million tokens and only serves to estimate the cost. Then set `[model] provider` to that name. Its prompts are in `prompts\<name>\`.
 
+You can also open Model in the settings window and press "Add a custom model": enter a name, protocol, base URL, model name and API key, and it is saved and used at once; edit or delete it on the same page later. For a local gateway such as Magpie, `deepseek` is the recommended protocol: it does not rely on a WebSocket long connection and carries the whole conversation at every step. The key of a custom model is kept under the variable name `SAYHAND_<NAME>_API_KEY`; the same name can also be provided in `.env` or the environment.
+
 ### [live]
 
 When it starts to act. "Just talk" means: only when `live` is not empty.

@@ -444,6 +444,11 @@ impl Config {
         })
     }
 
+    /// The providers the user wrote down themselves, in the order of their names.
+    pub fn customs(&self) -> Vec<Provider> {
+        self.providers.keys().filter(|n| Api::named(n.as_str()).is_none()).filter_map(|n| self.named(n.as_str()).ok()).collect()
+    }
+
     /// The microphone is always open, and what is said is written down by the transcription service at every pause.
     pub fn hears_all(&self) -> bool {
         self.provider.live.eq_ignore_ascii_case(DEEPSEEK)

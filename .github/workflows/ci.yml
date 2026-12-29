@@ -21,6 +21,18 @@ jobs:
       - name: Build (release)
         run: cargo build --release --locked
 
+      - name: Prepare files
+        shell: pwsh
+        run: Copy-Item target/release/terminal.exe target/release/sayhand.com
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sayhand-windows-x64
+          path: |
+            target/release/sayhand.exe
+            target/release/sayhand.com
+          if-no-files-found: error
+
       - name: Compile tests
         run: cargo test --no-run --locked
 

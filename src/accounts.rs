@@ -163,6 +163,10 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
     Some(match (id, value) {
         ("use", "gpt") => line("model", "provider", OPENAI),
         ("use", "deepseek") => line("model", "provider", DEEPSEEK),
+        ("use_custom", _) => {
+            let name = cfg.customs().into_iter().find(|p| p.name.eq_ignore_ascii_case(value.trim()))?.name;
+            vec![("model".into(), "provider", text(&name))]
+        }
         ("voice", "auto") => line("voice", "provider", ""),
         ("voice", _) => hear_with(Who::named(value).filter(|w| *w != Who::Plan)?),
         // only OpenAI has two speeds
@@ -229,7 +233,7 @@ impl Accounts {
         let mic = &cfg.audio.microphone;
         // the settings may name only a part of it
         let mic = mics.iter().find(|m| !mic.is_empty() && m.to_lowercase().contains(&mic.to_lowercase())).unwrap_or(mic);
-        let mut rows = vec![gives("use", "model", if cfg.provider.api == Api::DeepSeek { "deepseek" } else { "gpt" }, [["gpt", "GPT"], ["deepseek", "DeepSeek"]])];
+        let mut rows = vec![];
         if cfg.provider.api == Api::OpenAi {
             rows.push(gives("speed", "speed", if [FAST, "priority"].contains(&cfg.provider.tier.as_str()) { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]));
         }
@@ -257,8 +261,29 @@ impl Accounts {
             None => voice_provider.clone(),
         };
         let voice_note = if voice_ready { voice_label } else { format!("{voice_label} · {}", t("未连接", "Not connected")) };
+        let customs: Vec<Value> = cfg.customs().into_iter().map(|p| {
+            json!({
+                "name": p.name, "api": p.api.name(), "model": p.model, "url": p.url, "key_env": p.key_env,
+                "has_key": cfg.key(&p.key_env).is_ok(), "active": p.name == cfg.provider.name,
+            })
+        }).collect();
+        let active_builtin = match cfg.provider.name.as_str() {
+            OPENAI => "gpt",
+            DEEPSEEK => "deepseek",
+            _ => "",
+        };
+        let model_note = match cfg.provider.name.as_str() {
+            OPENAI if cfg.provider.auth == AuthMode::Chatgpt => "GPT".to_string(),
+            OPENAI => "OpenAI".to_string(),
+            DEEPSEEK => "DeepSeek".to_string(),
+            other => other.to_string(),
+        };
         json!({
             "use": if cfg.provider.api == Api::DeepSeek { "deepseek" } else { "gpt" },
+            "active_builtin": active_builtin,
+            "model_provider": cfg.provider.name,
+            "model_note": model_note,
+            "custom": customs,
             "gpt": account.name(),
             "registered": chatgpt::registered(),
             "voice": voice_who.map_or("", Who::name),
@@ -314,6 +339,67 @@ impl Accounts {
             return self.write(self.switch(who));
         }
         self.write(chosen(id, value, &self.config()).with_context(|| format!("{id} = {value}"))?)
+    }
+
+    /// Save a model provider of one's own and use it. An existing one of the same name is updated; an empty key keeps the one stored.
+    pub fn save_model(&self, name: &str, api: &str, url: &str, model: &str, key: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > 32
+            || !name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            anyhow::bail!("名称需以字母开头，只能包含英文字母、数字、下划线和连字符，最长 32 个字符");
+        }
+        if ["openai", "deepseek", "gpt", "api", "plan", "live"].iter().any(|x| x.eq_ignore_ascii_case(name)) {
+            anyhow::bail!("「{name}」是保留名称，请换一个");
+        }
+        let api = Api::named(api.trim()).context("接口协议只能是 openai 或 deepseek")?;
+        let url = url.trim().trim_end_matches('/');
+        if !(url.starts_with("http://") || url.starts_with("https://")) || reqwest::Url::parse(url).is_err() {
+            anyhow::bail!("服务地址需是有效的 http:// 或 https:// 地址");
+        }
+        let model = model.trim();
+        if model.is_empty() {
+            anyhow::bail!("请填写模型名称");
+        }
+        let key = key.trim();
+        let cfg = self.config();
+        let existing = cfg.customs().into_iter().find(|p| p.name.eq_ignore_ascii_case(name));
+        let name = existing.as_ref().map_or_else(|| name.to_string(), |p| p.name.clone());
+        let key_env = existing.as_ref().map_or_else(|| custom_key_env(&name), |p| p.key_env.clone());
+        if key.is_empty() && cfg.key(&key_env).is_err() {
+            anyhow::bail!("请填写 API Key");
+        }
+        if !key.is_empty() {
+            let _ = Key::from(&key_env, key)?;
+        }
+        let path = self.0.settings();
+        let mut all = read_text(&path)?;
+        let section = format!("provider.{name}");
+        for (k, v) in [("api", text(api.name())), ("model", text(model)), ("url", text(url)), ("key_env", text(&key_env))] {
+            all = with_line(&all, &section, k, &v).map_err(anyhow::Error::msg)?;
+        }
+        all = with_line(&all, "model", "provider", &text(&name)).map_err(anyhow::Error::msg)?;
+        if !key.is_empty() {
+            Safe::usual().context(NO_HOME)?.put(&key_env, key)?;
+        }
+        write_text(&path, &all)
+    }
+
+    /// Remove a model provider of one's own. If it was the one in use, a built-in one takes over.
+    pub fn delete_model(&self, name: &str) -> Result<()> {
+        let cfg = self.config();
+        let found = cfg.customs().into_iter().find(|p| p.name.eq_ignore_ascii_case(name.trim())).context("没有这个自定义模型")?;
+        let path = self.0.settings();
+        let all_text = read_text(&path)?;
+        let mut all = without_provider(&all_text, &found.name);
+        if cfg.provider.name == found.name {
+            let has = Has::of(&cfg);
+            let next = if has.plan || has.api { OPENAI } else if has.deepseek { DEEPSEEK } else { OPENAI };
+            all = with_line(&all, "model", "provider", &text(next)).map_err(anyhow::Error::msg)?;
+        }
+        write_text(&path, &all)
     }
 
     /// Use this account. What was only right for the plan does not stay behind.
@@ -381,6 +467,29 @@ impl Accounts {
 const NO_HOME: &str = "USERPROFILE?";
 const BAD_KEY: (&str, &str) = ("API Key 无效", "Invalid API key");
 const NO_LINE: (&str, &str) = ("无法连接", "Can’t connect");
+
+/// The variable a custom provider's key is kept in, unless its section already names one.
+fn custom_key_env(name: &str) -> String {
+    let cleaned: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    format!("SAYHAND_{cleaned}_API_KEY")
+}
+
+/// The settings without the `[provider.<name>]` section.
+fn without_provider(all: &str, name: &str) -> String {
+    let mut out = vec![];
+    let mut skipping = false;
+    for line in all.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') && !t.starts_with("[[") {
+            let plain: String = t[1..t.len() - 1].chars().filter(|c| !c.is_whitespace() && *c != '"').collect();
+            skipping = plain == format!("provider.{name}");
+        }
+        if !skipping {
+            out.push(line);
+        }
+    }
+    out.join("\n") + "\n"
+}
 
 fn client() -> Result<reqwest::Client> {
     Ok(crate::proxy::client().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(15)).build()?)
@@ -462,20 +571,22 @@ mod tests {
         let mics = ["麦克风阵列 (Realtek)", "耳机"].map(String::from);
         let rows = |s: &Value| s["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let s = a.state(&mics);
-        assert_eq!((rows(&s), &s["talk"]["mode"], &s["talk"]["name"]), (vec!["use".into(), "speed".into(), "pointer".into()], &json!("key"), &json!("F8")));
+        assert_eq!((rows(&s), &s["talk"]["mode"], &s["talk"]["name"]), (vec!["speed".into(), "pointer".into()], &json!("key"), &json!("F8")));
+        assert_eq!((&s["active_builtin"], &s["model_provider"], &s["model_note"]), (&json!("gpt"), &json!("openai"), &json!("OpenAI")));
+        assert_eq!(s["custom"].as_array().unwrap().len(), 0);
         assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(true), &json!("openai")));
         assert!(s["voice_note"].as_str().unwrap().starts_with("OpenAI API"));
         a.set("mic", "realtek").unwrap();
         a.set("use", "deepseek").unwrap();
         a.set("mode", "open").unwrap();
         let s = a.state(&mics);
-        assert_eq!((rows(&s).len(), &s["talk"]["mode"], &s["talk"]["mic"], &s["use"]), (2, &json!("open"), &json!(mics[0]), &json!("deepseek")), "DeepSeek has one speed");
+        assert_eq!((rows(&s).len(), &s["talk"]["mode"], &s["talk"]["mic"], &s["use"]), (1, &json!("open"), &json!(mics[0]), &json!("deepseek")), "DeepSeek has one speed");
         // as it was delivered, but for who is used and the language
         a.set("lang", "en").unwrap();
         a.set("pointer", "slow").unwrap();
         a.reset().unwrap();
         let s = a.state(&mics);
-        assert_eq!((&s["use"], &s["lang"], &s["talk"]["mode"], &s["talk"]["mic"], &s["rows"][1]["value"]), (&json!("deepseek"), &json!("en"), &json!("key"), &json!(""), &json!("fast")));
+        assert_eq!((&s["use"], &s["lang"], &s["talk"]["mode"], &s["talk"]["mic"], &s["rows"][0]["value"]), (&json!("deepseek"), &json!("en"), &json!("key"), &json!(""), &json!("fast")));
         assert_eq!((&s["voice_auto"], &s["voice_provider"]), (&json!(true), &json!("deepseek")));
         // a voice of its own, apart from the model that acts
         a.set("voice", "openai").unwrap();
@@ -485,6 +596,53 @@ mod tests {
         a.set("voice", "auto").unwrap();
         assert_eq!(a.state(&mics)["voice_provider"], json!("deepseek"));
         assert!(a.set("nothing", "x").is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_model_of_ones_own_is_saved_and_removed() {
+        let folder = std::env::temp_dir().join(format!("sayhand-models-{}", std::process::id()));
+        let a = Accounts(Home(folder.clone()));
+        a.0.prepare().unwrap();
+        std::fs::write(folder.join(".env"), "SAYHAND_MAGPIE_API_KEY=magpie\n").unwrap();
+        // what cannot be saved
+        for (name, api, url, model) in [
+            ("", "deepseek", "http://127.0.0.1:3425/v1", "m"),
+            ("openai", "deepseek", "http://127.0.0.1:3425/v1", "m"),
+            ("1bad", "deepseek", "http://127.0.0.1:3425/v1", "m"),
+            ("ok", "banana", "http://127.0.0.1:3425/v1", "m"),
+            ("ok", "deepseek", "ftp://x", "m"),
+            ("ok", "deepseek", "http://127.0.0.1:3425/v1", ""),
+            ("local", "deepseek", "http://127.0.0.1:3425/v1", "m"),
+        ] {
+            assert!(a.save_model(name, api, url, model, "").is_err(), "{name} {api} {url} {model}");
+        }
+        // a model of one's own, used from now on; its key is already there in .env
+        a.save_model("magpie", "deepseek", "http://127.0.0.1:3425/v1", "workbuddy/deepseek-v4.1-flash", "").unwrap();
+        let cfg = Config::load(&a.0.settings(), None, None).unwrap();
+        assert_eq!((cfg.provider.name.as_str(), cfg.provider.api, cfg.provider.model.as_str(), cfg.provider.url.as_str()), ("magpie", Api::DeepSeek, "workbuddy/deepseek-v4.1-flash", "http://127.0.0.1:3425/v1"));
+        assert_eq!(cfg.provider.key_env, "SAYHAND_MAGPIE_API_KEY");
+        let key = cfg.key(&cfg.provider.key_env).unwrap();
+        assert_eq!(key.bearer().to_str().unwrap(), "Bearer magpie");
+        let s = a.state(&[]);
+        assert_eq!((&s["model_provider"], &s["model_note"], &s["active_builtin"]), (&json!("magpie"), &json!("magpie"), &json!("")));
+        assert_eq!((&s["custom"][0]["name"], &s["custom"][0]["active"], &s["custom"][0]["has_key"]), (&json!("magpie"), &json!(true), &json!(true)));
+        // switching away and back
+        a.set("use", "openai").unwrap();
+        assert_eq!(Config::load(&a.0.settings(), None, None).unwrap().provider.name, "openai");
+        a.set("use_custom", "magpie").unwrap();
+        assert_eq!(Config::load(&a.0.settings(), None, None).unwrap().provider.name, "magpie");
+        // editing keeps the key and takes the new address without the trailing slash
+        a.save_model("magpie", "deepseek", "http://127.0.0.1:3425/v1/", "workbuddy/deepseek-v4.1-flash#high", "").unwrap();
+        let cfg = Config::load(&a.0.settings(), None, None).unwrap();
+        assert_eq!((cfg.provider.model.as_str(), cfg.provider.url.as_str(), cfg.provider.key_env.as_str()), ("workbuddy/deepseek-v4.1-flash#high", "http://127.0.0.1:3425/v1", "SAYHAND_MAGPIE_API_KEY"));
+        // and it can be deleted again, even while in use
+        a.delete_model("magpie").unwrap();
+        let cfg = Config::load(&a.0.settings(), None, None).unwrap();
+        assert!(cfg.customs().is_empty() && cfg.provider.name != "magpie");
+        let text = read_text(&a.0.settings()).unwrap();
+        assert!(!text.contains("[provider.magpie]") && !text.contains("workbuddy/deepseek-v4.1-flash"), "{text}");
+        assert!(a.delete_model("magpie").is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

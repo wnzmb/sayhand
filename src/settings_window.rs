@@ -403,6 +403,26 @@ impl Window {
                 }
                 self.state();
             }
+            "save_model" => {
+                match self.app.accounts().save_model(s("name"), s("api"), s("url"), s("model"), s("key")) {
+                    Ok(()) => {
+                        self.app.changed(false);
+                        self.say(&json!({"say": "modelsaved"}));
+                        self.state();
+                    }
+                    Err(e) => self.say(&json!({"say": "modelfailed", "why": format!("{e:#}")})),
+                }
+            }
+            "delete_model" => {
+                match self.app.accounts().delete_model(s("name")) {
+                    Ok(()) => {
+                        self.app.changed(false);
+                        self.say(&json!({"say": "modelsaved"}));
+                        self.state();
+                    }
+                    Err(e) => self.say(&json!({"say": "modelfailed", "why": format!("{e:#}")})),
+                }
+            }
             "reset" => {
                 match self.app.accounts().reset() {
                     Ok(()) => self.app.changed(false),

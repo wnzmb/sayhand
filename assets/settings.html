@@ -95,6 +95,17 @@ button.row:active>*{transform:scale(.985)}
 .field:focus-within{box-shadow:0 0 0 1.5px var(--ink)}
 .bad{margin:12px 0 0;color:var(--bad);font-size:14px}
 .field input:focus-visible{outline:none}
+/* a form for a model provider of one's own */
+.form{display:flex;flex-direction:column;gap:10px;margin-top:14px;flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#d5d7dc transparent}
+.frow{display:flex;flex-direction:column;gap:4px;flex:none}
+.frow label{font-size:13px;line-height:1.3;color:var(--sub)}
+.frow input{height:40px;border:1px solid var(--line);border-radius:11px;padding:0 12px;background:#fff;user-select:text;cursor:text;font-size:15px}
+.frow input:focus{outline:none;border-color:var(--ink)}
+.frow input:disabled{background:var(--soft);color:var(--sub)}
+.frow .hint{font-size:12px;line-height:1.4;color:var(--sub)}
+.toggle{display:grid;grid-template-columns:1fr 1fr;gap:4px;height:40px;padding:3px;border-radius:12px;background:var(--soft);flex:none}
+.toggle button{border-radius:9px;font-size:14px;text-align:center;color:var(--sub);transition:background .15s,color .15s}
+.toggle button[aria-pressed=true]{background:var(--btn);color:#fff}
 input::placeholder{color:#7b7e88}
 input::-ms-reveal{display:none}
 /* how loud it is */
@@ -164,6 +175,7 @@ const WORDS = {
     connect: "连接", connecting: "正在连接…", connected: "已连接", connectTitle: "连接账号", getKey: "获取 API Key", paste: "粘贴", privacy: "隐私", browser: "在浏览器中继续", plango: "使用 ChatGPT 继续", planok: "已连接 ChatGPT 订阅", usage: "管理用量", swap: "更换 API Key", cut: "断开连接", out: "退出登录", balance: "余额",
     model: "模型", speed: "速度", normal: "普通", quick: "快速", pointer: "鼠标速度", slow: "慢", fast: "快", language: "语言", prefs: "偏好", account: "账号", reset: "恢复默认", resetSure: "恢复默认设置？", restore: "恢复", restored: "已恢复", agent: "让 AI 帮你改", copied: "已复制",
     mic: "麦克风", mics: "系统默认", nomic: "没有麦克风", quiet: "没有声音", way: "说话方式", key: "按住说话", open: "直接说话", hot: "快捷键", press: "按下想用的键", badkey: "这个键不能用", hears: "语音识别", off: "关闭", voiceAuto: "跟随模型",
+    addModel: "添加自定义模型", edit: "编辑", editModel: "编辑模型", modelName: "名称", modelProtocol: "接口协议", protoOpenai: "OpenAI", protoDeepseek: "DeepSeek", protoHint: "接入 Magpie 等本地网关建议选 DeepSeek：不依赖长连接，每步携带完整上下文。", modelUrl: "服务地址", modelId: "模型名称", modelKey: "API Key", modelSave: "保存并使用", modelDelete: "删除这个模型", modelDeleteSure: "删除这个模型提供商？", keySaved: "已保存，留空不改",
     tryKey: (k) => ["按住 ", k, " 说话"], tryOpen: "直接说话", add: "添加", drop: "删除", clearPrefs: "清空偏好", clearLog: "清空使用记录", sureP: "清空偏好？", sureL: "清空使用记录？", clear: "清空", cleared: "已清空",
     // what can be added with one press: on the button, and as it is written down; … is for the user to fill in
     ideas: [["干活更积极", "干活更积极"], ["少说话", "少说话"], ["多等我确认", "多等我确认，动手前先问我"], ["主要教我怎么做", "主要教我怎么做，不要替我操作"], ["默认用…浏览器", "默认用 … 浏览器"]],
@@ -173,6 +185,7 @@ const WORDS = {
     connect: "Connect", connecting: "Connecting…", connected: "Connected", connectTitle: "Connect an account", getKey: "Get an API key", paste: "Paste", privacy: "Privacy", browser: "Continue in your browser", plango: "Continue with ChatGPT", planok: "ChatGPT plan connected", usage: "Manage usage", swap: "Change API key", cut: "Disconnect", out: "Sign out", balance: "Balance",
     model: "Model", speed: "Speed", normal: "Normal", quick: "Fast", pointer: "Pointer speed", slow: "Slow", fast: "Fast", language: "Language", prefs: "Preferences", account: "Account", reset: "Restore defaults", resetSure: "Restore defaults?", restore: "Restore", restored: "Restored", agent: "Let your AI change it", copied: "Copied",
     mic: "Microphone", mics: "System default", nomic: "No microphone", quiet: "No sound", way: "How to talk", key: "Hold to talk", open: "Just talk", hot: "Shortcut", press: "Press a key", badkey: "This key can’t be used", hears: "Speech recognition", off: "Off", voiceAuto: "Same as model",
+    addModel: "Add a custom model", edit: "Edit", editModel: "Edit model", modelName: "Name", modelProtocol: "Protocol", protoOpenai: "OpenAI", protoDeepseek: "DeepSeek", protoHint: "For a local gateway such as Magpie, DeepSeek is recommended: no long-lived connection, every step carries the whole conversation.", modelUrl: "Base URL", modelId: "Model name", modelKey: "API Key", modelSave: "Save and use", modelDelete: "Delete this model", modelDeleteSure: "Delete this model provider?", keySaved: "Saved, leave empty to keep",
     tryKey: (k) => ["Hold ", k, " and talk"], tryOpen: "Just talk", add: "Add", drop: "Delete", clearPrefs: "Clear preferences", clearLog: "Clear history", sureP: "Clear preferences?", sureL: "Clear history?", clear: "Clear", cleared: "Cleared",
     ideas: [["Take more initiative", "Take more initiative"], ["Talk less", "Talk less"], ["Ask me first", "Ask me before you do anything"], ["Teach me", "Teach me how, do not do it for me"], ["Browser: …", "Use … as my browser"]],
   },
@@ -197,7 +210,7 @@ const tell = (what, more) => host && host.postMessage({ do: what, ...more });
 // page: the one to begin with, if there is one. talk: { mode: key | open, needs: the account without which it cannot be open, key: "f8", name: "F8", mic: "", mics: ["…"] }. prefs: { lines: ["…"], most, log }: most is how long all of it may be; log: there is something to clear.
 let state = null;
 // Where the user is. page: hello, first, mic, talk, ready, home, account, key, login, linked, voice, prefs. from: where "back" leads. who: the account being connected. pick: the list of microphones is open.
-let view = { page: "", from: "first", who: "deepseek", look: "", pick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "" };
+let view = { page: "", from: "first", who: "deepseek", look: "", pick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", edit: null };
 let balance = "", heard = 0, fresh = "", hearing = false;
 
 const w = (k) => WORDS[state.lang][k] ?? k;
@@ -321,6 +334,7 @@ const PAGES = {
     space(90),
     el("div", { class: "said", role: "status" }, view.said && el("span", {}, view.said)),
     el("div", { class: "rows close dense", style: "margin-top:4px" },
+      el("button", { class: "row", id: "model", onclick: () => move({ page: "models" }) }, el("span", {}, w("model")), el("span", { class: "note" }, state.model_note || w("model")), icon("more")),
       state.rows.filter((r) => r.id !== "pointer").map(choice), choice(ways()), hotkey(), micRow(), state.rows.filter((r) => r.id === "pointer").map(choice),
       state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs" }) }, el("span", {}, w("prefs")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
       el("button", { class: "row", id: "account", onclick: () => move({ page: "account", look: state.use }) }, el("span", {}, w("account")), el("span", { class: "note" }, gpt() ? (state.acc[state.gpt] ? name(state.gpt) : w("connect")) : state.acc.deepseek ? w("connected") : w("connect")), icon("more")),
@@ -438,6 +452,55 @@ const PAGES = {
     go(w("done"), () => (state.voice ? leave() : move({ page: "voice" }))),
   ],
 
+  models: () => {
+    const builtin = (id, label) => {
+      const on = state.active_builtin === id;
+      return el("button", { class: "row" + chosen(id), id: "m-" + id, "aria-pressed": String(on), onclick: () => choose("use", id) },
+        el("span", { class: "fill" }, label), on ? icon("on") : icon("more"));
+    };
+    const customs = state.custom.map((c) => el("div", { class: "row", id: "m-" + c.name },
+      el("button", { class: "fill", id: "use-" + c.name, "aria-pressed": String(state.model_provider === c.name), style: "text-align:left;display:block;min-width:0;padding:0", onclick: () => choose("use_custom", c.name, "", c.name) },
+        el("span", { style: "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, c.name),
+        el("span", { style: "display:block;font-size:12px;line-height:1.4;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, c.model)),
+      state.model_provider === c.name && icon("on"),
+      el("button", { class: "txt", id: "edit-" + c.name, style: "min-height:36px;padding:0 2px", onclick: () => editModel(c) }, w("edit"))));
+    return [
+      el("h1", {}, w("model")),
+      el("div", { class: "rows many", style: "margin-top:16px;border-top-color:transparent" }, builtin("gpt", "GPT"), builtin("deepseek", "DeepSeek"), customs),
+      el("div", { style: "margin-top:14px;flex:none" }, el("button", { class: "go plain", id: "add-model", onclick: () => editModel(null) }, w("addModel"))),
+    ];
+  },
+
+  modeledit: () => {
+    const e = view.edit || { name: "", api: "deepseek", model: "", url: "", key: "", existing: false, has_key: false };
+    const ready = () => e.name.trim() !== "" && e.model.trim() !== "" && e.url.trim() !== "" && (e.existing || e.has_key || e.key.trim() !== "");
+    const save = el("button", { class: "go", id: "save-model", onclick: () => {
+      if (!ready()) return;
+      tell("save_model", { name: e.name.trim(), api: e.api, url: e.url.trim(), model: e.model.trim(), key: e.key.trim() });
+    } }, w("modelSave"));
+    save.disabled = !ready();
+    const bind = (key, more = {}) => el("input", { value: e[key] || "", spellcheck: "false", autocomplete: "off", oninput: (ev) => {
+      e[key] = ev.target.value;
+      save.disabled = !ready();
+      const bad = document.getElementById("wrong");
+      if (bad) { bad.remove(); view.wrong = ""; }
+    }, ...more });
+    const frow = (label, input, hint) => el("div", { class: "frow" }, el("label", {}, label), input, hint && el("span", { class: "hint" }, hint));
+    const toggle = el("div", { class: "toggle", id: "model-api", role: "group" }, ["openai", "deepseek"].map((v) => el("button", { type: "button", "aria-pressed": String(e.api === v), onclick: () => { e.api = v; draw(); } }, w(v === "openai" ? "protoOpenai" : "protoDeepseek"))));
+    return [
+      el("h1", {}, e.existing ? w("editModel") : w("addModel")),
+      el("div", { class: "form" },
+        frow(w("modelName"), el("input", { value: e.name, placeholder: "magpie", spellcheck: "false", autocomplete: "off", disabled: e.existing, oninput: (ev) => { e.name = ev.target.value; save.disabled = !ready(); } })),
+        frow(w("modelProtocol"), toggle, w("protoHint")),
+        frow(w("modelUrl"), bind("url", { placeholder: "http://127.0.0.1:3425/v1", type: "url" })),
+        frow(w("modelId"), bind("model", { placeholder: "workbuddy/deepseek-v4.1-flash" })),
+        frow(w("modelKey"), bind("key", { type: "password", placeholder: e.has_key ? w("keySaved") : "API Key" }))),
+      view.wrong && el("p", { class: "bad", id: "wrong", role: "alert" }, view.wrong),
+      e.existing && el("div", { class: "foot", style: "margin-top:8px" }, sure("del-model", "modelDeleteSure", "drop", () => tell("delete_model", { name: e.name }))),
+      el("div", { style: "margin-top:10px;flex:none" }, save),
+    ];
+  },
+
   voice: () => {
     const picked = (who) => !state.voice_auto && state.voice_ready && state.voice_provider.toLowerCase() === (who === "api" ? "openai" : who);
     return [
@@ -451,7 +514,7 @@ const PAGES = {
   },
 };
 
-const BACK = { first: () => "hello", mic: () => (any() ? "hello" : "first"), talk: () => "mic", ready: () => "talk", account: () => "home", prefs: () => "home", voice: () => (view.setup ? "" : (view.voiceFrom || "account")), key: () => view.from, login: () => view.from };
+const BACK = { first: () => "hello", mic: () => (any() ? "hello" : "first"), talk: () => "mic", ready: () => "talk", account: () => "home", prefs: () => "home", models: () => "home", modeledit: () => "models", voice: () => (view.setup ? "" : (view.voiceFrom || "account")), key: () => view.from, login: () => view.from };
 const SKIP = { first: "mic", mic: "talk", talk: "ready" };
 
 // An account is there and everything about it has been asked.
@@ -475,11 +538,17 @@ function say(words) {
   talking = setTimeout(() => { view.said = ""; if (view.page === "home") draw(); }, 1800);
 }
 
+// Open the form of a custom model provider. `c`: the one to edit; null: a new one.
+function editModel(c) {
+  view.edit = c ? { ...c, key: "", existing: true } : { name: "", api: "deepseek", model: "", url: "", key: "", existing: false, has_key: false };
+  move({ page: "modeledit", wrong: "" });
+}
+
 function choose(id, value, words, mark) {
   // an account that is missing is connected first; the program is told once it is there
   if (id === "use") {
     const who = value === "deepseek" ? "deepseek" : state.acc[state.gpt] ? state.gpt : state.acc.plan ? "plan" : state.acc.api ? "api" : "";
-    if (value === "deepseek" && !state.acc.deepseek) return ask("deepseek", "home");
+    if (value === "deepseek" && !state.acc.deepseek) return ask("deepseek", "models");
     if (value === "gpt" && !who) return move({ page: "account", look: "gpt" });
     if (value === "gpt" && who !== state.gpt) tell("set", { id: "gpt", value: who });
   }
@@ -491,6 +560,7 @@ function choose(id, value, words, mark) {
   if (id === "lang") state.lang = value;
   if (id === "gpt") state.gpt = value;
   if (id === "voice") { state.voice_auto = value === "auto"; state.voice = value === "auto" ? "" : value; }
+  if (id === "use_custom") { state.model_provider = value; state.model_note = value; state.active_builtin = ""; }
   say(id === "lang" ? (value === "zh" ? "中文" : "English") : words ? w(words) : "");
   fresh = mark || "";
   draw();
@@ -609,6 +679,8 @@ const SAYS = {
     if (view.page === "account") draw();
   },
   level: (m) => state && level(m.v),
+  modelsaved: () => state && move({ page: "models", edit: null }),
+  modelfailed: (m) => view.page === "modeledit" && move({ wrong: m.why }),
   // the window was open already, and something wants to show this page
   go: (m) => state && !view.setup && move(m.page === "speak" ? { page: "home", pick: true } : { page: "account", look: state.use }),
   // key: what was pressed, name: how it is shown; without them it was a key that cannot be used. stop: the user wants none
