@@ -236,9 +236,7 @@ impl Accounts {
         rows.push(gives("pointer", "pointer", if cfg.mouse.speed == Speed::Slow { "slow" } else { "fast" }, [["slow", "slow"], ["fast", "fast"]]));
         // who writes down speech: a service of its own, or else whoever the model names
         let voice_provider = if cfg.voice.provider.trim().is_empty() { now.transcribe.trim().to_string() } else { cfg.voice.provider.trim().to_string() };
-        let voice_api = Api::named(&voice_provider).or_else(|| {
-            cfg.transcribe.iter().find(|(n, _)| n.trim().eq_ignore_ascii_case(&voice_provider)).and_then(|(_, l)| Api::named(l.api.trim()))
-        });
+        let voice_api = cfg.transcribe_api(&voice_provider);
         let voice_ready = match Api::named(&voice_provider) {
             Some(Api::DeepSeek) => has.deepseek,
             Some(Api::OpenAi) => has.api,

@@ -477,6 +477,14 @@ impl Config {
         if own.is_empty() { self.provider.transcribe.trim().into() } else { own.into() }
     }
 
+    /// The protocol a transcription service speaks: built-in names know it, a custom one declares `api` in its section.
+    pub fn transcribe_api(&self, name: &str) -> Option<Api> {
+        if let Some(api) = Api::named(name) {
+            return Some(api);
+        }
+        self.transcribe.iter().find(|(n, _)| n.trim().eq_ignore_ascii_case(name)).and_then(|(_, l)| Api::named(l.api.as_deref().unwrap_or("").trim()))
+    }
+
     /// Who writes down what is said while the key is held. The address and the key are those of the provider from the same maker, unless others
     /// are written down. A custom name needs `api` in its `[transcribe.<name>]` section.
     pub fn transcriber(&self) -> Result<Transcribe, String> {
@@ -486,7 +494,7 @@ impl Config {
         let api = match Api::named(&name) {
             Some(api) => api,
             None => {
-                let proto = l.api.trim();
+                let proto = l.api.as_deref().unwrap_or("").trim();
                 Api::named(proto).ok_or_else(|| {
                     let from = if self.voice.provider.trim().is_empty() { format!("[provider.{}] transcribe", self.provider.name) } else { "[voice] provider".into() };
                     if proto.is_empty() {
@@ -523,7 +531,7 @@ impl Config {
         }
         for (n, t) in &self.transcribe {
             if Api::named(n).is_none() {
-                let proto = t.api.trim();
+                let proto = t.api.as_deref().unwrap_or("").trim();
                 if Api::named(proto).is_none() {
                     return Err(if proto.is_empty() {
                         format!("[transcribe.{n}] 需要 api = \"{OPENAI}\" 或 \"{DEEPSEEK}\"")
