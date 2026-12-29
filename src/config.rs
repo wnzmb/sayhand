@@ -510,7 +510,8 @@ impl Config {
                 })?
             }
         };
-        let home = if self.provider.api == api { self.provider.clone() } else { self.named(api.name())? };
+        // the maker's own provider gives the usual address and key, also when the model that acts is a custom one of that protocol
+        let home = self.named(api.name())?;
         let (model, usd, streaming) = if api == Api::OpenAi { ("gpt-transcribe", 0.27, if own { "" } else { "gpt-live-transcribe" }) } else { ("asr", 0.058, "") };
         Ok(Transcribe {
             name: if own { name } else { api.name().into() },
@@ -878,6 +879,10 @@ mod tests {
         // and back to whatever the model names
         let auto = read("[model]\nprovider = \"deepseek\"\n[provider.deepseek]\ntranscribe = \"deepseek\"\n[voice]\nprovider = \"\"").unwrap();
         assert_eq!(auto.transcriber().unwrap().name, "deepseek");
+        // a custom model of the DeepSeek protocol does not drag speech to its own address: speech stays with DeepSeek
+        let custom = read("[model]\nprovider = \"magpie\"\n[provider.magpie]\napi = \"deepseek\"\nmodel = \"m\"\nurl = \"http://127.0.0.1:3425/v1\"\nkey_env = \"SAYHAND_MAGPIE_API_KEY\"").unwrap();
+        let t = custom.transcriber().unwrap();
+        assert_eq!((t.url.as_str(), t.key_env.as_str()), ("https://api.deepseek.com", "DEEPSEEK_API_KEY"));
         // what cannot be known
         let unknown = read("[model]\nprovider = \"deepseek\"\n[voice]\nprovider = \"other\"").unwrap_err();
         assert!(unknown.contains("other"), "{unknown}");
